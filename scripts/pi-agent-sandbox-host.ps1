@@ -6,8 +6,9 @@
 #   pi-agent-sandbox-host.ps1 --docker    # with Docker-in-Docker support (host socket)
 #   pi-agent-sandbox-host.ps1 --rebuild   # force a fresh image build (--no-cache)
 #
-# GitHub PAT for the github MCP server:
-#   pi-agent-sandbox-host.ps1 --gh-mcp-token <PAT>
+# MCP env vars (e.g. the GitHub PAT for the github MCP server) come from a keychain
+# file, one "KEY VALUE" per line ('#' comments and blank lines are ignored):
+#   pi-agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
 
 # Script runs from /scripts folder inside the Pragmatic.AgentSandbox repo.
 # Dockerfile/compose in parent directory.
@@ -16,7 +17,7 @@ $RepoRoot = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 # Parse arguments
 $EnableDocker = $false
 $ForceRebuild = $false
-$GithubToken = $null
+$McpKeychainPath = $null
 if ($args -contains "--docker") {
     $EnableDocker = $true
 }
@@ -25,12 +26,17 @@ if ($args -contains "--rebuild") {
 }
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
-        "--gh-mcp-token" {
-            if ($i + 1 -ge $args.Count) { Write-Error "--gh-mcp-token requires a value"; exit 1 }
-            $GithubToken = $args[$i + 1]
+        "--mcp-keychain" {
+            if ($i + 1 -ge $args.Count) { Write-Error "--mcp-keychain requires a file path"; exit 1 }
+            $McpKeychainPath = $args[$i + 1]
             $i++
         }
     }
+}
+
+if ($McpKeychainPath -and -not (Test-Path -LiteralPath $McpKeychainPath)) {
+    Write-Error "--mcp-keychain: file not found: $McpKeychainPath"
+    exit 1
 }
 
 # Select mode and image name (single Dockerfile, INSTALL_DOCKER build arg)
@@ -84,13 +90,28 @@ if (-not $EnableDocker) {
     $DockerArgs += "PI_DOCKER_MODE=true"
 }
 
-if ($GithubToken) {
-    # GitHub PAT for the github MCP server (mcp.json references ${GITHUB_TOKEN}).
-    $DockerArgs += "-e"
-    $DockerArgs += "GITHUB_TOKEN=$GithubToken"
-    Write-Host "[pi-agent] GitHub PAT supplied - github MCP server enabled"
+if ($McpKeychainPath) {
+    # Keychain file: one "KEY VALUE" per line (mcp.json references e.g. ${GITHUB_TOKEN}).
+    $McpEnv = @()
+    foreach ($line in (Get-Content -LiteralPath $McpKeychainPath)) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith("#")) { continue }
+        $parts = $trimmed -split '\s+', 2
+        if ($parts.Count -lt 2) {
+            Write-Warning "[pi-agent] Skipping keychain line without a value: $trimmed"
+            continue
+        }
+        $McpEnv += "-e"
+        $McpEnv += "$($parts[0])=$($parts[1].Trim())"
+    }
+    if ($McpEnv.Count) {
+        $DockerArgs += $McpEnv
+        Write-Host "[pi-agent] MCP keychain loaded from $McpKeychainPath ($([math]::Floor($McpEnv.Count / 2)) vars)"
+    } else {
+        Write-Host "[pi-agent] MCP keychain has no usable entries - MCP servers will be inactive"
+    }
 } else {
-    Write-Host "[pi-agent] No GitHub PAT (--gh-mcp-token) - github MCP server will be inactive"
+    Write-Host "[pi-agent] No MCP keychain (--mcp-keychain) - github MCP server will be inactive"
 }
 
 $DockerArgs += $ImageName

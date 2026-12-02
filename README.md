@@ -50,6 +50,21 @@ The image is only built on demand, any existing image is reused. `--rebuild` for
 pi-agent-sandbox-host.ps1 --rebuild
 ```
 
+### MCP servers
+
+MCP servers are registered in `mcp.json`. Their secrets are injected as environment variables from a keychain file — one `KEY VALUE` pair per line, `#` comments and blank lines ignored:
+
+```pwsh
+pi-agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
+```
+
+```
+# mcp-keychain.txt
+GITHUB_TOKEN ghp_your_pat_here
+```
+
+`mcp.json` references these with `${KEY}` (the `github` server uses `${GITHUB_TOKEN}` as a Bearer token). Without a keychain the server is registered but inactive.
+
 ## Prerequisites
 
 - **Docker Desktop** running
@@ -124,7 +139,7 @@ Only use `--docker` when you need Docker support and accept that the agent has f
 ## Configuration
 
 - **LM Studio API URL and custom models/providers** are configured in `models.json` (baked into the image and synced into the `pi_agent` volume on every run when it has changed)
-- **MCP servers** are configured in `mcp.json` (baked into the image and synced into the `pi_agent` volume on every run when it has changed) — the `github` servers sign in via OAuth: run `pi mcp login todo` / `pi mcp login github` (or `/mcp login <server>`) and complete the browser flow
+- **MCP servers** are configured in `mcp.json` (baked into the image and synced into the `pi_agent` volume on every run when it has changed) — server secrets are injected as env vars from the `--mcp-keychain` file (one `KEY VALUE` per line); the `github` server references `${GITHUB_TOKEN}` (a GitHub PAT) in its Authorization header, and stays inactive without it
 - **Global instructions** are configured in `AGENTS.md` (baked into the image and synced into `~/.pi/agent/AGENTS.md` on every run, so Pi loads it as its global context file)
 - **Pi cache** is persisted in a Docker volume (`pi_cache`)
 - **Pi agent data** (sessions, settings, auth) is persisted in a Docker volume (`pi_agent`) so sessions survive restarts

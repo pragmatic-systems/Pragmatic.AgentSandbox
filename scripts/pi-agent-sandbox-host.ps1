@@ -9,6 +9,10 @@
 # MCP env vars (e.g. the GitHub PAT for the github MCP server) come from a keychain
 # file, one "KEY VALUE" per line ('#' comments and blank lines are ignored):
 #   pi-agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
+#
+# Optional SSL cert bundle (PEM, e.g. corporate proxy CA) mounted read-only into
+# the container; the entrypoint then points the standard CA env vars at it:
+#   pi-agent-sandbox-host.ps1 --ssl-certs path\to\cert-bundle.pem
 
 # Script runs from /scripts folder inside the Pragmatic.AgentSandbox repo.
 # Dockerfile/compose in parent directory.
@@ -18,6 +22,7 @@ $RepoRoot = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 $EnableDocker = $false
 $ForceRebuild = $false
 $McpKeychainPath = $null
+$SslCertsPath = $null
 if ($args -contains "--docker") {
     $EnableDocker = $true
 }
@@ -31,12 +36,27 @@ for ($i = 0; $i -lt $args.Count; $i++) {
             $McpKeychainPath = $args[$i + 1]
             $i++
         }
+        "--ssl-certs" {
+            if ($i + 1 -ge $args.Count) { Write-Error "--ssl-certs requires a file path"; exit 1 }
+            $SslCertsPath = $args[$i + 1]
+            $i++
+        }
     }
 }
 
 if ($McpKeychainPath -and -not (Test-Path -LiteralPath $McpKeychainPath)) {
     Write-Error "--mcp-keychain: file not found: $McpKeychainPath"
     exit 1
+}
+
+if ($SslCertsPath -and -not (Test-Path -LiteralPath $SslCertsPath -PathType Leaf)) {
+    Write-Error "--ssl-certs: file not found: $SslCertsPath"
+    exit 1
+}
+
+if ($SslCertsPath) {
+    # Normalize relative paths against CWD;
+    $SslCertsPath = (Resolve-Path -LiteralPath $SslCertsPath).Path
 }
 
 # Select mode and image name (single Dockerfile, INSTALL_DOCKER build arg)
@@ -112,6 +132,15 @@ if ($McpKeychainPath) {
     }
 } else {
     Write-Host "[pi-agent] No MCP keychain (--mcp-keychain) - github MCP server will be inactive"
+}
+
+if ($SslCertsPath) {
+    # Mount the PEM bundle read-only; entrypoint.sh wires the CA env vars when it's present.
+    $DockerArgs += "-v"
+    $DockerArgs += "${SslCertsPath}:/opt/ssl/cert-bundle.pem:ro"
+    Write-Host "[pi-agent] SSL cert bundle mounted from $SslCertsPath"
+} else {
+    Write-Host "[pi-agent] No SSL cert bundle (--ssl-certs) - system CA store only"
 }
 
 $DockerArgs += $ImageName

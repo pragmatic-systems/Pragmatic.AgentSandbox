@@ -65,6 +65,18 @@ GITHUB_TOKEN ghp_your_pat_here
 
 `mcp.json` references these with `${KEY}` (the `github` server uses `${GITHUB_TOKEN}` as a Bearer token). Without a keychain the server is registered but inactive.
 
+### SSL certificate bundle
+
+To trust additional CAs (e.g. a corporate proxy), pass a PEM bundle with `--ssl-certs` — it's mounted read-only into the container and the entrypoint points the standard CA env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`) at it, so Node, .NET, Python, Ruby, curl, and git all pick it up:
+
+```pwsh
+pi-agent-sandbox-host.ps1 --ssl-certs path\to\cert-bundle.pem
+```
+
+Relative paths are resolved against your current working directory (the project you launch from), so `pi-agent-sandbox-host.ps1 --ssl-certs certs\bundle.pem` works from any repo that keeps its bundle in a local `certs/` folder.
+
+Without `--ssl-certs` the system CA store is used as-is.
+
 ## Prerequisites
 
 - **Docker Desktop** running
@@ -140,6 +152,7 @@ Only use `--docker` when you need Docker support and accept that the agent has f
 
 - **LM Studio API URL and custom models/providers** are configured in `models.json` (baked into the image and synced into the `pi_agent` volume on every run when it has changed)
 - **MCP servers** are configured in `mcp.json` (baked into the image and synced into the `pi_agent` volume on every run when it has changed) — server secrets are injected as env vars from the `--mcp-keychain` file (one `KEY VALUE` per line); the `github` server references `${GITHUB_TOKEN}` (a GitHub PAT) in its Authorization header, and stays inactive without it
+- **SSL certificate bundle** is optional: `--ssl-certs <path>` mounts a PEM bundle read-only at `/opt/ssl/cert-bundle.pem` and the entrypoint sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, and `GIT_SSL_CAINFO` to it, so Node/.NET/Python/Ruby/curl/git trust it. Without it, the system CA store is used
 - **Global instructions** are configured in `AGENTS.md` (baked into the image and synced into `~/.pi/agent/AGENTS.md` on every run, so Pi loads it as its global context file)
 - **Pi cache** is persisted in a Docker volume (`pi_cache`)
 - **Pi agent data** (sessions, settings, auth) is persisted in a Docker volume (`pi_agent`) so sessions survive restarts

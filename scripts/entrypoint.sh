@@ -48,6 +48,20 @@ seed_if_changed "$SEED_DIR/docker-mode-indicator.ts" "$AGENT_DIR/docker-mode-ind
 # User/Pi-owned: seed on first run only, then leave untouched.
 seed_if_missing "$SEED_DIR/settings.json" "$AGENT_DIR/settings.json"
 
+# --- SSL certificate bundle ---
+# If a PEM bundle is mounted at CERT_BUNDLE_PATH (--ssl-certs in the host script),
+# point the standard CA env vars at it so Node, .NET, Python, Ruby, curl, and git
+# all trust it. No bundle mounted => no-op (system CA store).
+CERT_BUNDLE_PATH="${CERT_BUNDLE_PATH:-/opt/ssl/cert-bundle.pem}"
+if [[ -f "$CERT_BUNDLE_PATH" ]]; then
+  export SSL_CERT_FILE="$CERT_BUNDLE_PATH"
+  export NODE_EXTRA_CA_CERTS="$CERT_BUNDLE_PATH"
+  export CURL_CA_BUNDLE="$CERT_BUNDLE_PATH"
+  export REQUESTS_CA_BUNDLE="$CERT_BUNDLE_PATH"
+  export GIT_SSL_CAINFO="$CERT_BUNDLE_PATH"
+  echo "[ssl] Using certificate bundle from $CERT_BUNDLE_PATH"
+fi
+
 # --- Cache age limits ---
 # Prune NuGet/npm caches for material not accessed in N days.
 # Override via NUGET_CACHE_MAX_AGE_DAYS and NPM_CACHE_MAX_AGE_DAYS.

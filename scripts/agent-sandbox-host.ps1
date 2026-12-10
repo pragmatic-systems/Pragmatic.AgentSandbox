@@ -116,7 +116,6 @@ $DockerArgs = @(
     "-v", "npm_cache://home/appuser/.npm:rw",
     "-v", "nuget_cache://home/appuser/.nuget:rw",
     "-e", "AGENT=$Agent",
-    "-v", "gitagent_data://home/appuser/.gitagent:rw",
     "-e", "HOME=/home/appuser",
     "-e", "NODE_ENV=development",
     "--memory=8g",

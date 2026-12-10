@@ -2,9 +2,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
 </p>
 
-# Pi Agent Harness Sandbox
+# Agent Harness Sandbox
 
-A secure Docker container running the [Pi Coding Agent](https://pi.dev/) in a sandbox, with controlled filesystem access and LM Studio integration.
+A secure Docker container running agent harnesses in a sandbox, with controlled filesystem access and LM Studio integration. The image ships **both** [Pi](https://pi.dev/) (default) and [gitagent](https://github.com/open-gitagent/gitagent) ("the github agent"); the launcher picks which one runs.
 
 ## Setup
 
@@ -17,21 +17,25 @@ Add the `scripts/` folder to your `%PATH%` (Windows):
 
 ## Quick Start
 
-Run `pi-agent-sandbox-host.ps1` from any directory — it mounts your current working directory as Pi's workspace:
+Run `agent-sandbox-host.ps1` from any directory — it mounts your current working directory as the Agents workspace:
 
 ```pwsh
 cd /path/to/your/project
-pi-agent-sandbox-host.ps1
+agent-sandbox-host.ps1           # pi (default)
+agent-sandbox-host.ps1 --gha     # gitagent
 ```
 
-When you exit Pi (Ctrl+C), the container is automatically cleaned up.
+When you exit the agent (Ctrl+C), the container is automatically cleaned up.
 
 ### Modes
 
-| Mode | Command | Docker CLI | Host Socket | Security Hardening |
-|---|---|---|---|---|
-| **Locked-down** (default) | `pi-agent-sandbox-host.ps1` | ❌ | ❌ | `--cap-drop=ALL`, `no-new-privileges` |
-| **Docker** (opt-in) | `pi-agent-sandbox-host.ps1 --docker` | ✅ | ✅ | None (see Security) |
+| Mode | Command | Agent | Docker CLI | Host Socket | Security Hardening |
+|---|---|---|---|---|---|
+| **Locked-down** (default) | `agent-sandbox-host.ps1` | pi | ❌ | ❌ | `--cap-drop=ALL`, `no-new-privileges` |
+| **Docker** (opt-in) | `agent-sandbox-host.ps1 --docker` | pi | ✅ | ✅ | None (see Security) |
+
+The agent is selectable in either mode: `--pi` (default, explicit) or `--gha` for gitagent.
+Passing both is a hard error.
 
 > **Tip:** The current mode is shown in the Pi footer status bar:
 > - `🐳 Secure Sandbox (✅) locked down (✅)` — locked-down mode (default)
@@ -39,7 +43,7 @@ When you exit Pi (Ctrl+C), the container is automatically cleaned up.
 
 ```bash
 # With Docker support (opt-in, host socket mount)
-pi-agent-sandbox-host.ps1 --docker
+agent-sandbox-host.ps1 --docker
 ```
 
 ### Image build behaviour
@@ -47,7 +51,7 @@ pi-agent-sandbox-host.ps1 --docker
 The image is only built on demand, any existing image is reused. `--rebuild` forces a full fresh build with `--no-cache`, and re-resolves the `latest` package versions.
 
 ```bash
-pi-agent-sandbox-host.ps1 --rebuild
+agent-sandbox-host.ps1 --rebuild
 ```
 
 ### MCP servers
@@ -55,7 +59,7 @@ pi-agent-sandbox-host.ps1 --rebuild
 MCP servers are registered in `mcp.json`. Their secrets are injected as environment variables from a keychain file — one `KEY VALUE` pair per line, `#` comments and blank lines ignored:
 
 ```pwsh
-pi-agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
+agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
 ```
 
 ```
@@ -70,12 +74,22 @@ GITHUB_TOKEN ghp_your_pat_here
 To trust additional CAs (e.g. a corporate proxy), pass a PEM bundle with `--ssl-certs` — it's mounted read-only into the container and the entrypoint points the standard CA env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`) at it, so Node, .NET, Python, Ruby, curl, and git all pick it up:
 
 ```pwsh
-pi-agent-sandbox-host.ps1 --ssl-certs path\to\cert-bundle.pem
+agent-sandbox-host.ps1 --ssl-certs path\to\cert-bundle.pem
 ```
 
-Relative paths are resolved against your current working directory (the project you launch from), so `pi-agent-sandbox-host.ps1 --ssl-certs certs\bundle.pem` works from any repo that keeps its bundle in a local `certs/` folder.
+Relative paths are resolved against your current working directory (the project you launch from), so `agent-sandbox-host.ps1 --ssl-certs certs\bundle.pem` works from any repo that keeps its bundle in a local `certs/` folder.
 
 Without `--ssl-certs` the system CA store is used as-is.
+
+### gitagent mode (`--gha`)
+
+`--gha` runs [gitagent](https://github.com/open-gitagent/gitagent) instead of pi, in the same locked-down container. Selection happens at the entrypoint via the `AGENT` env var (`pi` | `gha`).
+
+- **Working directory = agent home.** gitagent's model is that the agent lives in the working repo, so the bind-mounted project directory is both the work target and the agent folder. On first run in a directory the entrypoint runs `gitagent init`, which adds `agent.yaml`, `SOUL.md`, `memory/`, and `.gitignore`; it's idempotent and adopts an existing git repository (it never creates a second `.git`).
+- **Model wiring.** gitagent talks to LM Studio through its OpenAI-compatible endpoint: `LMS_BASE_URL` (default `http://host.docker.internal:1234/v1`) and `LMS_API_KEY` (default `lm-studio`). The default model is `qwen/qwen3.8-27b` — but a user-local choice: override with `GITAGENT_MODEL` at launch, or edit `agent.yaml` (`model.preferred: provider:model`) directly. `agent.yaml` lives on the host via the bind mount, so edits persist.
+- **Persistence.** `~/.gitagent` (env, learned lessons) is persisted in the `gitagent_data` Docker volume, in parallel to `pi_agent`; the agent folder itself persists on the host via the bind mount.
+- **Sandboxing.** gitagent starts its own Landlock+seccomp sandbox (`sandbox on` in the startup line), which enforces write confinement inside the already locked-down container.
+- **Bumping the version.** The baked binary is pinned by `GITAGENT_VERSION` in the Dockerfile and checksum-verified from the release `SHA256SUMS`. Bump the ARG and run `agent-sandbox-host.ps1 --rebuild` (same policy as pi's "re-resolve latest on `--rebuild`").
 
 ## Prerequisites
 
@@ -93,8 +107,9 @@ The container ships with:
 | Python 3 | Alpine (python3 + pip) |
 | Ruby | Alpine (ruby-full + bundler + build-base) |
 | Docker CLI + compose | Alpine (Docker mode only) |
+| gitagent | `GITAGENT_VERSION` in the Dockerfile (static musl binary) |
 
-The container has **outbound internet access** by default, so Pi can install tools (e.g. `dotnet tool install`, `npm install`) and restore packages (`dotnet restore`, `npm ci`) at runtime.
+The container has **outbound internet access** by default, so agents can install tools (e.g. `dotnet tool install`, `npm install`) and restore packages (`dotnet restore`, `npm ci`) at runtime.
 
 ## Architecture
 
@@ -103,7 +118,7 @@ The container has **outbound internet access** by default, so Pi can install too
 Host Machine
 ├── Your project directory
 │   └── (mounted as /home/appuser/mount inside container)
-└── Container: pi-agent-sandbox-host
+└── Container: agent-sandbox-host
     ├── Runs Pi (Node.js 22) + .NET SDK 10.0
     ├── Connects to LM Studio via host.docker.internal:1234
     ├── Outbound internet access (package restore, tool install)
@@ -116,7 +131,7 @@ Host Machine
 Host Machine
 ├── Your project directory
 │   └── (mounted as /home/appuser/mount inside container)
-└── Container: pi-agent-sandbox-host-dind
+└── Container: agent-sandbox-host-dind
     ├── Runs Pi + Docker CLI
     ├── Connects to LM Studio via host.docker.internal:1234
     ├── Host Docker socket mounted (full Docker access)
@@ -156,6 +171,7 @@ Only use `--docker` when you need Docker support and accept that the agent has f
 - **Global instructions** are configured in `AGENTS.md` (baked into the image and synced into `~/.pi/agent/AGENTS.md` on every run, so Pi loads it as its global context file)
 - **Pi cache** is persisted in a Docker volume (`pi_cache`)
 - **Pi agent data** (sessions, settings, auth) is persisted in a Docker volume (`pi_agent`) so sessions survive restarts
+- **gitagent home** (env, learned lessons) is persisted in a Docker volume (`gitagent_data`); the gitagent agent folder (`agent.yaml`, `SOUL.md`, `memory/`) lives in the project directory on the host via the bind mount
 - **npm cache** is persisted in a Docker volume (`npm_cache`)
 - **NuGet cache** is persisted in a Docker volume (`nuget_cache`)
 
@@ -180,7 +196,7 @@ Pass via `-e` in the host scripts or override directly in `docker run`.
 
 ```bash
 # After editing models.json in the repo:
-pi-agent-sandbox-host.ps1 --rebuild
+agent-sandbox-host.ps1 --rebuild
 ```
 
 ### Updating `AGENTS.md` (global instructions)
@@ -191,7 +207,7 @@ Pi loads `~/.pi/agent/AGENTS.md` as **global instructions**, in addition to any 
 
 ```bash
 # After editing AGENTS.md in the repo:
-pi-agent-sandbox-host.ps1 --rebuild
+agent-sandbox-host.ps1 --rebuild
 ```
 
 ## Docker Support
@@ -199,7 +215,7 @@ pi-agent-sandbox-host.ps1 --rebuild
 By default, the container runs in **locked-down mode** — no Docker CLI is installed, no socket is mounted, and all Linux capabilities are dropped. To enable Docker support, pass `--docker`:
 
 ```bash
-pi-agent-sandbox-host.ps1 --docker
+agent-sandbox-host.ps1 --docker
 ```
 
 This mounts the host Docker socket, allowing Pi to run Docker commands (`docker build`, `docker run`, `docker compose`) against the host Docker daemon.

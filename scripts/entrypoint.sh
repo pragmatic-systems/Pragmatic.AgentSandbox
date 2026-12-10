@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Seed .pi/agent with baked-in config, then launch Pi.
+# Dispatch on $AGENT (pi | gha), then launch the selected harness.
 #
-# The pi_agent volume is mounted over /home/appuser/.pi/agent, which shadows
-# anything COPY'd there during the build. This entrypoint copies the baked-in
-# files (stored under /opt/pi-agent/) into the live directory, but treats them
-# differently:
+# Shared by both agents:
+#   - SSL cert bundle env wiring (when a bundle is mounted)
+#   - NuGet/npm cache pruning
+#
+# Pi mode ($AGENT=pi, default):
+#   The pi_agent volume is mounted over /home/appuser/.pi/agent, which shadows
+#   anything COPY'd there during the build. This entrypoint copies the baked-in
+#   files (stored under /opt/pi-agent/) into the live directory, but treats them
+#   differently:
 #
 #   - Repo-owned config (AGENTS.md, models.json, mcp.json, docker-mode-indicator.ts)
 #     is synced from the image on every run when it differs, so config
@@ -13,40 +18,15 @@
 #     never overwritten, so Pi's own state (e.g. lastChangelogVersion) and any
 #     user customization (theme, default model, extensions) survive restarts.
 #
-# Sessions, auth, and other agent data are never touched.
+#   Sessions, auth, and other agent data are never touched.
+#
+# GHA mode ($AGENT=gha):
+#   gitagent (the github agent) runs in the mounted project ($PWD), which is
+#   both its working directory and its agent home. First run initialises the
+#   agent folder (agent.yaml, SOUL.md, memory/) via `gitagent init`, which is
+#   idempotent and adopts an existing git repository.
 
 set -euo pipefail
-
-AGENT_DIR="$HOME/.pi/agent"
-SEED_DIR="/opt/pi-agent"
-
-# Ensure the target directory exists (volume may be freshly created)
-mkdir -p "$AGENT_DIR/extensions"
-
-# Copy only if the destination doesn't exist (for user/Pi-owned files).
-seed_if_missing() {
-  local src="$1" dest="$2"
-  if [[ -e "$src" ]] && [[ ! -e "$dest" ]]; then
-    cp "$src" "$dest"
-  fi
-}
-
-# Copy if the destination is missing or its content differs (for repo-owned files).
-seed_if_changed() {
-  local src="$1" dest="$2"
-  if [[ -e "$src" ]] && { [[ ! -e "$dest" ]] || ! cmp -s "$src" "$dest"; }; then
-    cp "$src" "$dest"
-  fi
-}
-
-# Repo-owned: always sync from the image so rebuilds take effect.
-seed_if_changed "$SEED_DIR/AGENTS.md" "$AGENT_DIR/AGENTS.md"
-seed_if_changed "$SEED_DIR/models.json" "$AGENT_DIR/models.json"
-seed_if_changed "$SEED_DIR/mcp.json" "$AGENT_DIR/mcp.json"
-seed_if_changed "$SEED_DIR/docker-mode-indicator.ts" "$AGENT_DIR/docker-mode-indicator.ts"
-
-# User/Pi-owned: seed on first run only, then leave untouched.
-seed_if_missing "$SEED_DIR/settings.json" "$AGENT_DIR/settings.json"
 
 # --- SSL certificate bundle ---
 # If a PEM bundle is mounted at CERT_BUNDLE_PATH (--ssl-certs in the host script),
@@ -112,5 +92,59 @@ if [[ -d "$HOME/.npm/_cacache" ]]; then
   fi
 fi
 
-# Hand off to Pi
-exec pi
+# --- Dispatch on the selected agent ---
+AGENT="${AGENT:-pi}"
+case "$AGENT" in
+  pi)
+    AGENT_DIR="$HOME/.pi/agent"
+    SEED_DIR="/opt/pi-agent"
+
+    # Ensure the target directory exists (volume may be freshly created)
+    mkdir -p "$AGENT_DIR/extensions"
+
+    # Copy only if the destination doesn't exist (for user/Pi-owned files).
+    seed_if_missing() {
+      local src="$1" dest="$2"
+      if [[ -e "$src" ]] && [[ ! -e "$dest" ]]; then
+        cp "$src" "$dest"
+      fi
+    }
+
+    # Copy if the destination is missing or its content differs (for repo-owned files).
+    seed_if_changed() {
+      local src="$1" dest="$2"
+      if [[ -e "$src" ]] && { [[ ! -e "$dest" ]] || ! cmp -s "$src" "$dest"; }; then
+        cp "$src" "$dest"
+      fi
+    }
+
+    # Repo-owned: always sync from the image so rebuilds take effect.
+    seed_if_changed "$SEED_DIR/AGENTS.md" "$AGENT_DIR/AGENTS.md"
+    seed_if_changed "$SEED_DIR/models.json" "$AGENT_DIR/models.json"
+    seed_if_changed "$SEED_DIR/mcp.json" "$AGENT_DIR/mcp.json"
+    seed_if_changed "$SEED_DIR/docker-mode-indicator.ts" "$AGENT_DIR/docker-mode-indicator.ts"
+
+    # User/Pi-owned: seed on first run only, then leave untouched.
+    seed_if_missing "$SEED_DIR/settings.json" "$AGENT_DIR/settings.json"
+
+    exec pi
+    ;;
+  gha)
+    WORKSPACE="$PWD"   # launcher already sets -w to the mounted project
+    # LM Studio is the default model endpoint (OpenAI-compatible); overridable.
+    export LMS_API_KEY="${LMS_API_KEY:-lm-studio}"
+    export LMS_BASE_URL="${LMS_BASE_URL:-http://host.docker.internal:1234/v1}"
+
+    if [[ ! -f "$WORKSPACE/agent.yaml" ]]; then
+      echo "[gha] no agent.yaml in $WORKSPACE - initialising agent folder"
+      gitagent init "$WORKSPACE" --name "$(basename "$WORKSPACE")" \
+        --model "lms:${GITAGENT_MODEL:-qwen/qwen3.8-27b}"
+    fi
+    echo "[gha] running gitagent in $WORKSPACE"
+    exec gitagent --dir "$WORKSPACE"
+    ;;
+  *)
+    echo "entrypoint: unknown AGENT '$AGENT' (expected pi or gha)" >&2
+    exit 2
+    ;;
+esac

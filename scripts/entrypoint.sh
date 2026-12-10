@@ -43,13 +43,14 @@ if [[ -f "$CERT_BUNDLE_PATH" ]]; then
 fi
 
 # --- Cache age limits ---
-# Prune NuGet/npm caches for material not accessed in N days.
-# Override via NUGET_CACHE_MAX_AGE_DAYS and NPM_CACHE_MAX_AGE_DAYS.
+# Prune NuGet/npm caches and stale pi sessions for material not accessed in N days.
+# Override via NUGET_CACHE_MAX_AGE_DAYS, NPM_CACHE_MAX_AGE_DAYS, and PI_SESSION_MAX_AGE_DAYS.
 # NuGet pruning is at package-folder granularity (never per-file): a partial
 # version folder is unusable (NU5037) and NuGet won't self-heal one, so a
 # folder is kept whole or removed whole.
 NUGET_CACHE_MAX_AGE_DAYS="${NUGET_CACHE_MAX_AGE_DAYS:-30}"
 NPM_CACHE_MAX_AGE_DAYS="${NPM_CACHE_MAX_AGE_DAYS:-30}"
+PI_SESSION_MAX_AGE_DAYS="${PI_SESSION_MAX_AGE_DAYS:-30}"
 
 # If we have nuget packages
 if [[ -d "$HOME/.nuget/packages" ]]; then
@@ -79,6 +80,16 @@ if [[ -d "$HOME/.nuget/packages" ]]; then
   find "$HOME/.nuget/packages" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
 fi
 
+# If we have a NuGet HTTP response cache - Drop Stale
+if [[ -d "$HOME/.nuget/http-cache" ]]; then
+  count=$(find "$HOME/.nuget/http-cache" -type f -atime +"$NUGET_CACHE_MAX_AGE_DAYS" | wc -l)
+  if [[ "$count" -gt 0 ]]; then
+    echo "[cache] Pruning $count NuGet HTTP cache files unused for ${NUGET_CACHE_MAX_AGE_DAYS}+ days"
+    find "$HOME/.nuget/http-cache" -type f -atime +"$NUGET_CACHE_MAX_AGE_DAYS" -delete
+    find "$HOME/.nuget/http-cache" -type d -empty -delete 2>/dev/null || true
+  fi
+fi
+
 # If we have an npm cache
 if [[ -d "$HOME/.npm/_cacache" ]]; then
 
@@ -89,6 +100,16 @@ if [[ -d "$HOME/.npm/_cacache" ]]; then
   if [[ "$count" -gt 0 ]]; then
     echo "[cache] Pruning $count npm cache files unused for ${NPM_CACHE_MAX_AGE_DAYS} days"
     find "$HOME/.npm/_cacache" -type f -atime +"$NPM_CACHE_MAX_AGE_DAYS" -delete
+  fi
+fi
+
+# If we have pi sessions - Drop stale
+if [[ -d "$HOME/.pi/agent/sessions" ]]; then
+  count=$(find "$HOME/.pi/agent/sessions" -name "*.jsonl" -type f -atime +"$PI_SESSION_MAX_AGE_DAYS" | wc -l)
+  if [[ "$count" -gt 0 ]]; then
+    echo "[cache] Pruning $count stale pi session file(s) unused for ${PI_SESSION_MAX_AGE_DAYS}+ days"
+    find "$HOME/.pi/agent/sessions" -name "*.jsonl" -type f -atime +"$PI_SESSION_MAX_AGE_DAYS" -delete
+    find "$HOME/.pi/agent/sessions" -mindepth 1 -type d -empty -delete 2>/dev/null || true
   fi
 fi
 

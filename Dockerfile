@@ -18,7 +18,7 @@ ARG INSTALL_DOCKER=false
 
 # Install system packages (Docker CLI + compose plugin only in Docker mode)
 # docker-cli-compose provides `docker compose` (the docker metapackage lacks it)
-RUN apk add --no-cache nodejs npm bash curl grep python3 py3-pip ruby-full build-base && \
+RUN apk add --no-cache nodejs npm bash curl grep findutils python3 py3-pip ruby-full build-base && \
     if [ "$INSTALL_DOCKER" = "true" ]; then apk add --no-cache docker docker-cli-compose; fi
 
 # gitagent (open-gitagent/gitagent): pinned static musl binary (amd64), hash-pinned.

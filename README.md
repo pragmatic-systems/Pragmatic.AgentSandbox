@@ -108,6 +108,7 @@ The container ships with:
 | Node.js | 22 (Alpine) |
 | Python 3 | Alpine (python3 + pip) |
 | Ruby | Alpine (ruby-full + bundler + build-base) |
+| GNU findutils | Alpine (`-atime` access-age cache/session pruning) |
 | Docker CLI + compose | Alpine (Docker mode only) |
 | pi | `1.5.0` (pinned in the Dockerfile) |
 | gitagent | `v3.0.0` (`GITAGENT_VERSION` in the Dockerfile, static musl binary) |
@@ -180,23 +181,23 @@ Only use `--docker` when you need Docker support and accept that the agent has f
 - **MCP servers** are configured in `mcp.json` (baked into the image and synced into the Pi agent directory on every run when it has changed) — server secrets are injected as env vars from the `--mcp-keychain` file (one `KEY VALUE` per line); the `github` server references `${GITHUB_TOKEN}` (a GitHub PAT) in its Authorization header, and stays inactive without it
 - **Global instructions** are configured in `AGENTS.md` (baked into the image and synced into `~/.pi/agent/AGENTS.md` on every run, so Pi loads it as its global context file)
 - **Agent cache** is persisted in a Docker volume (`pi_cache`)
-- **Agent data** (sessions, settings, auth) is persisted in a Docker volume (`pi_agent`) so sessions survive restarts
+- **Agent data** (sessions, settings, auth) is persisted in a Docker volume (`pi_agent`) so sessions survive restarts (stale sessions are pruned by access age on startup — see Cache age limits)
 
 ### gitagent mode
 
-- **Agent home** (`~/.gitagent`) is ephemeral — it lives in the container's writable layer and is discarded on exit, so no global state accumulates across projects or runs
 - **Agent folder** (`agent.yaml`, `SOUL.md`, `memory/`) lives in the project directory on the host via the bind mount — edit it there and it persists
 
 > **Note:** Caches live in Docker named volumes, not on the host filesystem. They persist across container runs but are not shared with the host's own package managers. Stale entries are auto-pruned on startup (see below).
 
 ### Cache age limits (configurable)
 
-Both caches prune files not accessed within N days on every container start.
+Caches and stale pi sessions prune files not accessed within N days on every container start.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `NUGET_CACHE_MAX_AGE_DAYS` | `30` | Delete NuGet package files unused for N days |
+| `NUGET_CACHE_MAX_AGE_DAYS` | `30` | Delete NuGet package and HTTP-cache files unused for N days |
 | `NPM_CACHE_MAX_AGE_DAYS` | `30` | Delete npm cache files unused for N days |
+| `PI_SESSION_MAX_AGE_DAYS` | `30` | Delete pi session files (`~/.pi/agent/sessions`) unused for N days |
 
 Pass via `-e` in the host scripts or override directly in `docker run`.
 

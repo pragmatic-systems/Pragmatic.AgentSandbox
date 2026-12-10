@@ -8,7 +8,7 @@
 - The workspace at `/home/appuser/mount/<project>` is a bind mount of a host directory — files you write here land on the host filesystem.
 - Outbound internet access is available for package restore and tool install.
 - LM Studio is reachable at `http://host.docker.internal:1234/v1`.
-- Package caches (~/.npm, ~/.nuget) are pruned on startup by access age. The NuGet prune is folder-granular — a version folder is kept whole or removed whole — so it never leaves a partial folder behind (see below).
+- Package caches (~/.npm, ~/.nuget) and pi session history are pruned on startup by access age. The NuGet package prune is folder-granular — a version folder is kept whole or removed whole — so it never leaves a partial folder behind (see below).
 
 ## NuGet cache corruption
 

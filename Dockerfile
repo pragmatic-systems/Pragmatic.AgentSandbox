@@ -1,14 +1,14 @@
 # -----------------------------------------------------------
 # Pi Coding Agent — sandboxed harness
 # -----------------------------------------------------------
-# .NET SDK 10.0 base + .NET 8.0 & 9.0 + Node.js 22 + Python 3 (pip) + Ruby (ruby-full + bundler + build tools) + Pi
+# .NET SDK 10.0 base + .NET 8.0 & 9.0 + Node.js 22 + Python 3 (pip) + Ruby (ruby-full + bundler + build tools) + Pi + gitagent
 #
 #   INSTALL_DOCKER=false (default)  Locked-down: no Docker CLI, no extra capabilities
-#                                   docker build -t pi-agent-sandbox-host .
+#                                   docker build -t agent-sandbox-host .
 #
 #   INSTALL_DOCKER=true             Docker mode: Docker CLI + compose plugin + docker group
 #                                   (host socket is mounted by the launcher scripts)
-#                                   docker build --build-arg INSTALL_DOCKER=true -t pi-agent-sandbox-host-dind .
+#                                   docker build --build-arg INSTALL_DOCKER=true -t agent-sandbox-host-dind .
 # -----------------------------------------------------------
 
 # Always use latest alpine and tooling on build. Rebuilds driven by --rebuild flag in script.
@@ -18,8 +18,20 @@ ARG INSTALL_DOCKER=false
 
 # Install system packages (Docker CLI + compose plugin only in Docker mode)
 # docker-cli-compose provides `docker compose` (the docker metapackage lacks it)
-RUN apk add --no-cache nodejs npm bash curl grep python3 py3-pip ruby-full build-base && \
+RUN apk add --no-cache nodejs npm bash curl grep findutils python3 py3-pip ruby-full build-base && \
     if [ "$INSTALL_DOCKER" = "true" ]; then apk add --no-cache docker docker-cli-compose; fi
+
+# gitagent (open-gitagent/gitagent): pinned static musl binary (amd64), hash-pinned.
+# Bumping the version means updating BOTH args (hash from the release's SHA256SUMS).
+ARG GITAGENT_VERSION=v3.0.0
+ARG GITAGENT_SHA256=ac72db628faf0927ab3b9968bc859e75413f758ba793252e38b3dbffa3b0f045
+RUN set -eux; cd /tmp; \
+    curl -fsSL -O "https://github.com/open-gitagent/gitagent/releases/download/$GITAGENT_VERSION/gitagent-x86_64-unknown-linux-musl.tar.gz"; \
+    echo "$GITAGENT_SHA256  gitagent-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c -; \
+    tar xzf gitagent-x86_64-unknown-linux-musl.tar.gz; \
+    install -m 755 gitagent /usr/local/bin/gitagent; \
+    rm -f gitagent gitagent-x86_64-unknown-linux-musl.tar.gz; \
+    gitagent --version
 
 # Install Bundler
 RUN gem install bundler --no-document

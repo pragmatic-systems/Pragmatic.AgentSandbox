@@ -1,30 +1,47 @@
-# Pi Agent Sandbox Harness — PowerShell
-# Run from any directory; mounts CWD as Pi's workspace.
+# Agent Sandbox Harness — PowerShell
+# Run from any directory; mounts CWD as the agent's workspace.
 #
 # Usage:
-#   pi-agent-sandbox-host.ps1             # locked-down (no Docker)
-#   pi-agent-sandbox-host.ps1 --docker    # with Docker-in-Docker support (host socket)
-#   pi-agent-sandbox-host.ps1 --rebuild   # force a fresh image build (--no-cache)
+#   agent-sandbox-host.ps1             # locked-down (no Docker), pi agent (default)
+#   agent-sandbox-host.ps1 --pi        # same as default: run pi
+#   agent-sandbox-host.ps1 --gha       # run gitagent (the github agent)
+#   agent-sandbox-host.ps1 --docker    # with Docker-in-Docker support (host socket)
+#   agent-sandbox-host.ps1 --rebuild   # force a fresh image build (--no-cache)
+#
+# Agent selection: the image ships both harnesses; the entrypoint dispatches on
+# the AGENT env var (pi|gha) set here. --gha composes with --docker, --mcp-keychain,
+# --ssl-certs, and --rebuild.
 #
 # MCP env vars (e.g. the GitHub PAT for the github MCP server) come from a keychain
 # file, one "KEY VALUE" per line ('#' comments and blank lines are ignored):
-#   pi-agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
+#   agent-sandbox-host.ps1 --mcp-keychain path\to\mcp-keychain.txt
 #
 # Optional SSL cert bundle (PEM, e.g. corporate proxy CA) mounted read-only into
 # the container; the entrypoint then points the standard CA env vars at it:
-#   pi-agent-sandbox-host.ps1 --ssl-certs path\to\cert-bundle.pem
+#   agent-sandbox-host.ps1 --ssl-certs path\to\cert-bundle.pem
 
 # Script runs from /scripts folder inside the Pragmatic.AgentSandbox repo.
 # Dockerfile/compose in parent directory.
 $RepoRoot = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 
 # Parse arguments
+$Agent = "pi"                       # default: pi, unchanged behaviour
 $EnableDocker = $false
 $ForceRebuild = $false
 $McpKeychainPath = $null
 $SslCertsPath = $null
 if ($args -contains "--docker") {
     $EnableDocker = $true
+}
+if ($args -contains "--pi") {
+    $Agent = "pi"
+}
+if ($args -contains "--gha") {
+    $Agent = "gha"
+}
+if (($args -contains "--pi") -and ($args -contains "--gha")) {
+    Write-Error "use either --pi or --gha, not both"
+    exit 1
 }
 if ($args -contains "--rebuild") {
     $ForceRebuild = $true
@@ -61,13 +78,20 @@ if ($SslCertsPath) {
 
 # Select mode and image name (single Dockerfile, INSTALL_DOCKER build arg)
 if ($EnableDocker) {
-    $ImageName = "pi-agent-sandbox-host-dind"
+    $ImageName = "agent-sandbox-host-dind"
     $InstallDocker = "true"
     Write-Host "[pi-agent] Docker-in-Docker enabled (host socket)"
 } else {
-    $ImageName = "pi-agent-sandbox-host"
+    $ImageName = "agent-sandbox-host"
     $InstallDocker = "false"
     Write-Host "[pi-agent] Locked-down mode (no Docker)"
+}
+
+# Announce the selected agent harness (single image; entrypoint dispatches on $AGENT)
+if ($Agent -eq "pi") {
+    Write-Host "[pi-agent] Agent: pi (default)"
+} else {
+    Write-Host "[pi-agent] Agent: gha (gitagent)"
 }
 
 # Rebuild only when --rebuild was passed or the image doesn't exist yet.
@@ -91,6 +115,7 @@ $DockerArgs = @(
     "-v", "pi_agent://home/appuser/.pi/agent:rw",
     "-v", "npm_cache://home/appuser/.npm:rw",
     "-v", "nuget_cache://home/appuser/.nuget:rw",
+    "-e", "AGENT=$Agent",
     "-e", "HOME=/home/appuser",
     "-e", "NODE_ENV=development",
     "--memory=8g",
